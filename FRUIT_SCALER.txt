@@ -1,0 +1,735 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local DEFAULT_SCALE = 3
+
+if playerGui:FindFirstChild("FruitScalerGui") then
+    playerGui:FindFirstChild("FruitScalerGui"):Destroy()
+end
+
+local FruitImages = nil
+pcall(function()
+    FruitImages = game.ReplicatedStorage.SharedModules.SeedData.FruitImages
+end)
+
+local function GetFruitImage(seedName)
+    if not FruitImages or not seedName then return "" end
+    local img = FruitImages:FindFirstChild(seedName)
+    if not img then return "" end
+
+    -- try every possible way to extract an image ID
+    local image = ""
+
+    -- direct .Image (ImageLabel, ImageButton, etc.)
+    pcall(function() if img.Image and img.Image ~= "" then image = img.Image end end)
+    if image ~= "" then return image end
+
+    -- .Texture (Decal, Texture)
+    pcall(function() if img.Texture and img.Texture ~= "" then image = img.Texture end end)
+    if image ~= "" then return image end
+
+    -- .Value (StringValue, ObjectValue)
+    pcall(function() if img.Value and typeof(img.Value) == "string" and img.Value ~= "" then image = img.Value end end)
+    if image ~= "" then return image end
+
+    -- .TextureId (MeshPart, SpecialMesh)
+    pcall(function() if img.TextureId and img.TextureId ~= "" then image = img.TextureId end end)
+    if image ~= "" then return image end
+
+    -- check children for image-bearing instances
+    for _, child in img:GetChildren() do
+        pcall(function() if child.Image and child.Image ~= "" then image = child.Image end end)
+        if image ~= "" then return image end
+        pcall(function() if child.Texture and child.Texture ~= "" then image = child.Texture end end)
+        if image ~= "" then return image end
+        pcall(function() if child.Value and typeof(child.Value) == "string" and child.Value ~= "" then image = child.Value end end)
+        if image ~= "" then return image end
+    end
+
+    return ""
+end
+
+local function GetPlantSeedName(plantModel)
+    local seedName = plantModel:GetAttribute("SeedName")
+    if seedName and seedName ~= "" then return seedName end
+
+    for _, desc in plantModel:GetDescendants() do
+        local sn = desc:GetAttribute("SeedName")
+        if sn and sn ~= "" then return sn end
+    end
+
+    local fruitsFolder = plantModel:FindFirstChild("Fruits")
+    if fruitsFolder then
+        for _, fruit in fruitsFolder:GetChildren() do
+            local cpn = fruit:GetAttribute("CorePartName")
+            if cpn and cpn ~= "" then return cpn end
+            for _, sub in fruit:GetChildren() do
+                local cpn2 = sub:GetAttribute("CorePartName")
+                if cpn2 and cpn2 ~= "" then return cpn2 end
+                if not tonumber(sub.Name) and sub.Name ~= "Base"
+                    and sub.Name ~= "HarvestPart" and sub.Name ~= "PrimaryPart"
+                    and (sub:IsA("Model") or sub:IsA("MeshPart") or sub:IsA("Part")) then
+                    return sub.Name
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function CountFruits(plantModel)
+    local f = plantModel:FindFirstChild("Fruits")
+    if not f then return 0 end
+    local c = 0
+    for _ in f:GetChildren() do c += 1 end
+    return c
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "FruitScalerGui"
+screenGui.ResetOnSpawn = false
+screenGui.IgnoreGuiInset = true
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = playerGui
+
+local W, H = 300, 420
+local BORDER = 5
+
+local borderFrame = Instance.new("Frame")
+borderFrame.Size = UDim2.new(0, W + BORDER * 2, 0, H + BORDER * 2)
+borderFrame.Position = UDim2.new(0.5, -(W / 2) - BORDER, 0.5, -(H / 2) - BORDER)
+borderFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+borderFrame.BorderSizePixel = 0
+borderFrame.ZIndex = 1
+borderFrame.Parent = screenGui
+Instance.new("UICorner", borderFrame).CornerRadius = UDim.new(0, 22)
+
+local borderGradient = Instance.new("UIGradient")
+borderGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,    Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.08, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.2,  Color3.fromRGB(180, 180, 180)),
+    ColorSequenceKeypoint.new(0.35, Color3.fromRGB(40,  40,  40)),
+    ColorSequenceKeypoint.new(0.5,  Color3.fromRGB(8,   8,   8)),
+    ColorSequenceKeypoint.new(0.65, Color3.fromRGB(40,  40,  40)),
+    ColorSequenceKeypoint.new(0.8,  Color3.fromRGB(180, 180, 180)),
+    ColorSequenceKeypoint.new(0.92, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(1,    Color3.fromRGB(255, 255, 255)),
+})
+borderGradient.Rotation = 0
+borderGradient.Parent = borderFrame
+
+local shimmerAngle = 0
+RunService.Heartbeat:Connect(function(dt)
+    shimmerAngle = (shimmerAngle + dt * 90) % 360
+    borderGradient.Rotation = shimmerAngle
+end)
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, W, 0, H)
+mainFrame.Position = UDim2.new(0.5, -W / 2, 0.5, -H / 2)
+mainFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+mainFrame.BorderSizePixel = 0
+mainFrame.ZIndex = 2
+mainFrame.ClipsDescendants = true
+mainFrame.Parent = screenGui
+Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 18)
+
+local cardGradient = Instance.new("UIGradient")
+cardGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 28, 28)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(6,  6,  6)),
+})
+cardGradient.Rotation = 135
+cardGradient.Parent = mainFrame
+
+local gleam = Instance.new("Frame")
+gleam.Size = UDim2.new(0, 80, 1, 0)
+gleam.Position = UDim2.new(-0.3, 0, 0, 0)
+gleam.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+gleam.BackgroundTransparency = 0
+gleam.BorderSizePixel = 0
+gleam.ZIndex = 3
+gleam.Parent = mainFrame
+
+local gleamGradient = Instance.new("UIGradient")
+gleamGradient.Transparency = NumberSequence.new({
+    NumberSequenceKeypoint.new(0,    1),
+    NumberSequenceKeypoint.new(0.45, 0.91),
+    NumberSequenceKeypoint.new(0.5,  0.89),
+    NumberSequenceKeypoint.new(0.55, 0.91),
+    NumberSequenceKeypoint.new(1,    1),
+})
+gleamGradient.Rotation = 12
+gleamGradient.Parent = gleam
+
+local function loopGleam()
+    gleam.Position = UDim2.new(-0.3, 0, 0, 0)
+    task.wait(0.1)
+    local sweep = TweenService:Create(gleam,
+        TweenInfo.new(1.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut),
+        { Position = UDim2.new(1.3, 0, 0, 0) })
+    sweep:Play()
+    sweep.Completed:Wait()
+    task.wait(5)
+    loopGleam()
+end
+task.spawn(loopGleam)
+
+local keylessLabel = Instance.new("TextLabel")
+keylessLabel.Size = UDim2.new(1, 0, 0, 16)
+keylessLabel.Position = UDim2.new(0, 0, 0, 6)
+keylessLabel.BackgroundTransparency = 1
+keylessLabel.Text = "K E Y L E S S"
+keylessLabel.TextColor3 = Color3.fromRGB(55, 55, 55)
+keylessLabel.Font = Enum.Font.GothamBlack
+keylessLabel.TextSize = 10
+keylessLabel.TextXAlignment = Enum.TextXAlignment.Center
+keylessLabel.ZIndex = 4
+keylessLabel.Parent = mainFrame
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, 0, 0, 28)
+titleLabel.Position = UDim2.new(0, 0, 0, 20)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "FRUIT SCALER"
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.Font = Enum.Font.GothamBlack
+titleLabel.TextSize = 18
+titleLabel.TextXAlignment = Enum.TextXAlignment.Center
+titleLabel.ZIndex = 4
+titleLabel.Parent = mainFrame
+
+local divider = Instance.new("Frame")
+divider.Size = UDim2.new(0, 140, 0, 1)
+divider.Position = UDim2.new(0.5, -70, 0, 50)
+divider.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+divider.BackgroundTransparency = 0.78
+divider.BorderSizePixel = 0
+divider.ZIndex = 4
+divider.Parent = mainFrame
+
+local selIcon = Instance.new("ImageLabel")
+selIcon.Size = UDim2.new(0, 64, 0, 64)
+selIcon.Position = UDim2.new(0.5, -32, 0, 58)
+selIcon.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+selIcon.Image = ""
+selIcon.BorderSizePixel = 0
+selIcon.ZIndex = 4
+selIcon.Parent = mainFrame
+Instance.new("UICorner", selIcon).CornerRadius = UDim.new(0, 10)
+
+local selIconStroke = Instance.new("UIStroke")
+selIconStroke.Color = Color3.fromRGB(255, 255, 255)
+selIconStroke.Thickness = 1.6
+selIconStroke.Transparency = 0.5
+selIconStroke.Parent = selIcon
+
+local selIconFallback = Instance.new("TextLabel")
+selIconFallback.Size = UDim2.new(1, 0, 1, 0)
+selIconFallback.BackgroundTransparency = 1
+selIconFallback.Text = "🌱"
+selIconFallback.TextSize = 28
+selIconFallback.Font = Enum.Font.GothamBold
+selIconFallback.ZIndex = 5
+selIconFallback.Parent = selIcon
+
+local selName = Instance.new("TextLabel")
+selName.Size = UDim2.new(1, -30, 0, 18)
+selName.Position = UDim2.new(0, 15, 0, 128)
+selName.BackgroundTransparency = 1
+selName.Text = "No plant selected"
+selName.TextColor3 = Color3.fromRGB(168, 168, 168)
+selName.Font = Enum.Font.Gotham
+selName.TextSize = 11
+selName.TextXAlignment = Enum.TextXAlignment.Center
+selName.ZIndex = 4
+selName.Parent = mainFrame
+
+local selInfo = Instance.new("TextLabel")
+selInfo.Size = UDim2.new(1, -30, 0, 14)
+selInfo.Position = UDim2.new(0, 15, 0, 145)
+selInfo.BackgroundTransparency = 1
+selInfo.Text = "Tap dropdown to scan garden"
+selInfo.TextColor3 = Color3.fromRGB(65, 65, 65)
+selInfo.Font = Enum.Font.Gotham
+selInfo.TextSize = 10
+selInfo.TextXAlignment = Enum.TextXAlignment.Center
+selInfo.ZIndex = 4
+selInfo.Parent = mainFrame
+
+local dropBtn = Instance.new("TextButton")
+dropBtn.Size = UDim2.new(1, -40, 0, 30)
+dropBtn.Position = UDim2.new(0, 20, 0, 168)
+dropBtn.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+dropBtn.BorderSizePixel = 0
+dropBtn.Text = "▼  Select Plant"
+dropBtn.TextColor3 = Color3.fromRGB(168, 168, 168)
+dropBtn.TextSize = 11
+dropBtn.Font = Enum.Font.GothamBold
+dropBtn.TextXAlignment = Enum.TextXAlignment.Center
+dropBtn.ZIndex = 4
+dropBtn.Parent = mainFrame
+Instance.new("UICorner", dropBtn).CornerRadius = UDim.new(0, 8)
+
+local dropBtnStroke = Instance.new("UIStroke")
+dropBtnStroke.Color = Color3.fromRGB(50, 50, 50)
+dropBtnStroke.Thickness = 1
+dropBtnStroke.Parent = dropBtn
+
+local dropList = Instance.new("ScrollingFrame")
+dropList.Size = UDim2.new(1, -40, 0, 0)
+dropList.Position = UDim2.new(0, 20, 0, 200)
+dropList.BackgroundColor3 = Color3.fromRGB(16, 16, 16)
+dropList.BorderSizePixel = 0
+dropList.ScrollBarThickness = 3
+dropList.ScrollBarImageColor3 = Color3.fromRGB(120, 120, 120)
+dropList.Visible = false
+dropList.ClipsDescendants = true
+dropList.CanvasSize = UDim2.new(0, 0, 0, 0)
+dropList.AutomaticCanvasSize = Enum.AutomaticSize.Y
+dropList.ZIndex = 10
+dropList.Parent = mainFrame
+Instance.new("UICorner", dropList).CornerRadius = UDim.new(0, 8)
+
+local dropListStroke = Instance.new("UIStroke")
+dropListStroke.Color = Color3.fromRGB(60, 60, 60)
+dropListStroke.Thickness = 1
+dropListStroke.Parent = dropList
+
+local dropListLayout = Instance.new("UIListLayout")
+dropListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+dropListLayout.Padding = UDim.new(0, 2)
+dropListLayout.Parent = dropList
+
+local dropListPad = Instance.new("UIPadding")
+dropListPad.PaddingTop = UDim.new(0, 3)
+dropListPad.PaddingBottom = UDim.new(0, 3)
+dropListPad.PaddingLeft = UDim.new(0, 3)
+dropListPad.PaddingRight = UDim.new(0, 3)
+dropListPad.Parent = dropList
+
+local scaleRow = Instance.new("Frame")
+scaleRow.Size = UDim2.new(1, -40, 0, 28)
+scaleRow.Position = UDim2.new(0, 20, 0, 210)
+scaleRow.BackgroundTransparency = 1
+scaleRow.ZIndex = 4
+scaleRow.Parent = mainFrame
+
+local scaleLabel = Instance.new("TextLabel")
+scaleLabel.Size = UDim2.new(0.55, 0, 1, 0)
+scaleLabel.BackgroundTransparency = 1
+scaleLabel.Text = "Scale Factor"
+scaleLabel.TextColor3 = Color3.fromRGB(120, 120, 120)
+scaleLabel.TextSize = 11
+scaleLabel.Font = Enum.Font.Gotham
+scaleLabel.TextXAlignment = Enum.TextXAlignment.Left
+scaleLabel.ZIndex = 4
+scaleLabel.Parent = scaleRow
+
+local scaleBox = Instance.new("TextBox")
+scaleBox.Size = UDim2.new(0.38, 0, 1, 0)
+scaleBox.Position = UDim2.new(0.62, 0, 0, 0)
+scaleBox.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+scaleBox.BorderSizePixel = 0
+scaleBox.Text = tostring(DEFAULT_SCALE)
+scaleBox.PlaceholderText = "3"
+scaleBox.TextColor3 = Color3.fromRGB(210, 210, 210)
+scaleBox.PlaceholderColor3 = Color3.fromRGB(80, 80, 80)
+scaleBox.TextSize = 13
+scaleBox.Font = Enum.Font.GothamBold
+scaleBox.ClearTextOnFocus = false
+scaleBox.ZIndex = 4
+scaleBox.Parent = scaleRow
+Instance.new("UICorner", scaleBox).CornerRadius = UDim.new(0, 6)
+
+local scaleBoxStroke = Instance.new("UIStroke")
+scaleBoxStroke.Color = Color3.fromRGB(50, 50, 50)
+scaleBoxStroke.Thickness = 1
+scaleBoxStroke.Parent = scaleBox
+
+local growBtn = Instance.new("TextButton")
+growBtn.Size = UDim2.new(1, -40, 0, 34)
+growBtn.Position = UDim2.new(0, 20, 0, 250)
+growBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+growBtn.Text = "GROW SELECTED"
+growBtn.TextColor3 = Color3.fromRGB(210, 210, 210)
+growBtn.TextSize = 13
+growBtn.Font = Enum.Font.GothamBold
+growBtn.ZIndex = 4
+growBtn.Parent = mainFrame
+Instance.new("UICorner", growBtn).CornerRadius = UDim.new(0, 8)
+
+local growBtnStroke = Instance.new("UIStroke")
+growBtnStroke.Color = Color3.fromRGB(80, 80, 80)
+growBtnStroke.Thickness = 1
+growBtnStroke.Parent = growBtn
+
+local growBtnGrad = Instance.new("UIGradient")
+growBtnGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 40, 40)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 20, 20)),
+})
+growBtnGrad.Rotation = 90
+growBtnGrad.Parent = growBtn
+
+local growAllBtn = Instance.new("TextButton")
+growAllBtn.Size = UDim2.new(1, -40, 0, 34)
+growAllBtn.Position = UDim2.new(0, 20, 0, 292)
+growAllBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+growAllBtn.Text = "GROW ALL"
+growAllBtn.TextColor3 = Color3.fromRGB(8, 8, 8)
+growAllBtn.TextSize = 13
+growAllBtn.Font = Enum.Font.GothamBold
+growAllBtn.ZIndex = 4
+growAllBtn.Parent = mainFrame
+Instance.new("UICorner", growAllBtn).CornerRadius = UDim.new(0, 8)
+
+local growAllGrad = Instance.new("UIGradient")
+growAllGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(180, 180, 180)),
+})
+growAllGrad.Rotation = 90
+growAllGrad.Parent = growAllBtn
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -30, 0, 18)
+statusLabel.Position = UDim2.new(0, 15, 0, 336)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Ready"
+statusLabel.TextColor3 = Color3.fromRGB(100, 100, 100)
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 10
+statusLabel.TextXAlignment = Enum.TextXAlignment.Center
+statusLabel.ZIndex = 4
+statusLabel.Parent = mainFrame
+
+local versionLabel = Instance.new("TextLabel")
+versionLabel.Size = UDim2.new(1, 0, 0, 14)
+versionLabel.Position = UDim2.new(0, 0, 1, -20)
+versionLabel.BackgroundTransparency = 1
+versionLabel.Text = "KAWATAN  ·  FRUIT SCALER"
+versionLabel.TextColor3 = Color3.fromRGB(55, 55, 55)
+versionLabel.Font = Enum.Font.Gotham
+versionLabel.TextSize = 10
+versionLabel.TextXAlignment = Enum.TextXAlignment.Center
+versionLabel.ZIndex = 4
+versionLabel.Parent = mainFrame
+
+local dragging, dragInput, dragStart, borderStartPos, mainStartPos
+
+mainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        borderStartPos = borderFrame.Position
+        mainStartPos = mainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+mainFrame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        mainFrame.Position = UDim2.new(
+            mainStartPos.X.Scale, mainStartPos.X.Offset + delta.X,
+            mainStartPos.Y.Scale, mainStartPos.Y.Offset + delta.Y
+        )
+        borderFrame.Position = UDim2.new(
+            borderStartPos.X.Scale, borderStartPos.X.Offset + delta.X,
+            borderStartPos.Y.Scale, borderStartPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.F6 then
+        local vis = not mainFrame.Visible
+        mainFrame.Visible = vis
+        borderFrame.Visible = vis
+    end
+end)
+
+scaleBox.FocusLost:Connect(function()
+    local num = tonumber(scaleBox.Text)
+    if not num or num < 0.1 then
+        scaleBox.Text = tostring(DEFAULT_SCALE)
+    end
+end)
+
+local function ScaleFruitModel(fruitModel, factor)
+    local parts = {}
+    for _, desc in fruitModel:GetDescendants() do
+        if desc:IsA("BasePart") then
+            table.insert(parts, desc)
+        end
+    end
+    if #parts == 0 then return end
+
+    local center
+    local primary = fruitModel:FindFirstChild("Base") or fruitModel.PrimaryPart
+    if primary and primary:IsA("BasePart") then
+        center = primary.CFrame
+    else
+        local sum, count = Vector3.zero, 0
+        for _, p in parts do
+            sum += p.Position
+            count += 1
+        end
+        center = CFrame.new(sum / count)
+    end
+
+    for _, part in parts do
+        part.Size = part.Size * factor
+        local offset = center:ToObjectSpace(part.CFrame)
+        local scaledOffset = CFrame.new(offset.Position * factor) * (offset - offset.Position)
+        part.CFrame = center * scaledOffset
+
+        for _, fx in part:GetChildren() do
+            if fx:IsA("ParticleEmitter") then
+                local newKP = {}
+                for _, kp in fx.Size.Keypoints do
+                    table.insert(newKP, NumberSequenceKeypoint.new(kp.Time, kp.Value * factor, kp.Envelope * factor))
+                end
+                fx.Size = NumberSequence.new(newKP)
+                fx.Speed = NumberRange.new(fx.Speed.Min * factor, fx.Speed.Max * factor)
+            elseif fx:IsA("Fire") then
+                fx.Size = fx.Size * factor
+            elseif fx:IsA("Smoke") then
+                fx.Size = fx.Size * factor
+            end
+        end
+    end
+end
+
+local function ScalePlantFruits(plantModel, factor)
+    local fruitsFolder = plantModel:FindFirstChild("Fruits")
+    if not fruitsFolder then return 0 end
+    local count = 0
+    for _, fruit in fruitsFolder:GetChildren() do
+        ScaleFruitModel(fruit, factor)
+        count += 1
+    end
+    return count
+end
+
+local scannedPlants = {}
+local selectedPlant = nil
+local dropOpen = false
+
+local function SetStatus(text)
+    statusLabel.Text = text
+end
+
+local function ClearDropList()
+    for _, child in dropList:GetChildren() do
+        if child:IsA("TextButton") then
+            child:Destroy()
+        end
+    end
+end
+
+local function CreateDropItem(data, index)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -6, 0, 40)
+    btn.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+    btn.BorderSizePixel = 0
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.LayoutOrder = index
+    btn.ZIndex = 11
+    btn.Parent = dropList
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+    local icon = Instance.new("ImageLabel")
+    icon.Size = UDim2.new(0, 28, 0, 28)
+    icon.Position = UDim2.new(0, 6, 0.5, -14)
+    icon.BackgroundColor3 = Color3.fromRGB(14, 14, 14)
+    icon.BorderSizePixel = 0
+    icon.Image = data.icon or ""
+    icon.ScaleType = Enum.ScaleType.Fit
+    icon.ZIndex = 12
+    icon.Parent = btn
+    Instance.new("UICorner", icon).CornerRadius = UDim.new(0, 5)
+
+    if data.icon == "" or data.icon == nil then
+        local fb = Instance.new("TextLabel")
+        fb.Size = UDim2.new(1, 0, 1, 0)
+        fb.BackgroundTransparency = 1
+        fb.Text = "🌱"
+        fb.TextSize = 14
+        fb.ZIndex = 13
+        fb.Parent = icon
+    end
+
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Size = UDim2.new(1, -72, 0, 16)
+    nameLabel.Position = UDim2.new(0, 40, 0, 4)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Text = data.name or "Unknown"
+    nameLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    nameLabel.TextSize = 11
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+    nameLabel.ZIndex = 12
+    nameLabel.Parent = btn
+
+    local infoLabel = Instance.new("TextLabel")
+    infoLabel.Size = UDim2.new(1, -72, 0, 12)
+    infoLabel.Position = UDim2.new(0, 40, 0, 22)
+    infoLabel.BackgroundTransparency = 1
+    infoLabel.Text = tostring(data.fruitCount) .. " fruits · " .. data.plotName
+    infoLabel.TextColor3 = Color3.fromRGB(80, 80, 80)
+    infoLabel.TextSize = 9
+    infoLabel.Font = Enum.Font.Gotham
+    infoLabel.TextXAlignment = Enum.TextXAlignment.Left
+    infoLabel.ZIndex = 12
+    infoLabel.Parent = btn
+
+    btn.MouseEnter:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(35, 35, 35)}):Play()
+    end)
+    btn.MouseLeave:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.12), {BackgroundColor3 = Color3.fromRGB(22, 22, 22)}):Play()
+    end)
+
+    btn.MouseButton1Click:Connect(function()
+        selectedPlant = data
+        selName.Text = data.name
+        selInfo.Text = tostring(data.fruitCount) .. " fruits · " .. data.plotName
+        selIcon.Image = data.icon or ""
+        selIconFallback.Visible = (data.icon == "" or data.icon == nil)
+
+        dropBtn.Text = "▼  " .. data.name
+
+        dropOpen = false
+        TweenService:Create(dropList, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Size = UDim2.new(1, -40, 0, 0)
+        }):Play()
+        task.delay(0.2, function() dropList.Visible = false end)
+
+        SetStatus("Selected: " .. data.name)
+    end)
+end
+
+local function ScanGarden()
+    scannedPlants = {}
+    ClearDropList()
+
+    local Gardens = workspace:FindFirstChild("Gardens")
+    if not Gardens then
+        SetStatus("Gardens not found!")
+        return
+    end
+
+    for _, plot in Gardens:GetChildren() do
+        local plantsFolder = plot:FindFirstChild("Plants")
+        if not plantsFolder then continue end
+
+        for _, plant in plantsFolder:GetChildren() do
+            local seedName = GetPlantSeedName(plant)
+            local fruitCount = CountFruits(plant)
+            local icon = GetFruitImage(seedName)
+
+            table.insert(scannedPlants, {
+                model = plant,
+                name = seedName or ("Plant " .. (plant.Name:match("^(%d+)") or "?")),
+                icon = icon,
+                fruitCount = fruitCount,
+                plotName = plot.Name,
+            })
+        end
+    end
+
+    for i, data in scannedPlants do
+        CreateDropItem(data, i)
+    end
+
+    if #scannedPlants == 0 then
+        SetStatus("No plants found")
+    else
+        SetStatus("Found " .. #scannedPlants .. " plants")
+    end
+end
+
+dropBtn.MouseButton1Click:Connect(function()
+    if not dropOpen then ScanGarden() end
+
+    dropOpen = not dropOpen
+    if dropOpen then
+        dropList.Visible = true
+        local itemCount = math.min(#scannedPlants, 4)
+        local targetH = math.max(itemCount * 44 + 6, 48)
+        TweenService:Create(dropList, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Size = UDim2.new(1, -40, 0, targetH)
+        }):Play()
+    else
+        TweenService:Create(dropList, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Size = UDim2.new(1, -40, 0, 0)
+        }):Play()
+        task.delay(0.2, function() dropList.Visible = false end)
+    end
+end)
+
+growBtn.MouseButton1Click:Connect(function()
+    local factor = tonumber(scaleBox.Text) or DEFAULT_SCALE
+
+    if not selectedPlant or not selectedPlant.model or not selectedPlant.model.Parent then
+        SetStatus("Select a plant first!")
+        return
+    end
+
+    local count = ScalePlantFruits(selectedPlant.model, factor)
+
+    TweenService:Create(growBtnStroke, TweenInfo.new(0.15), {Color = Color3.fromRGB(255, 255, 255)}):Play()
+    task.delay(0.2, function()
+        TweenService:Create(growBtnStroke, TweenInfo.new(0.3), {Color = Color3.fromRGB(80, 80, 80)}):Play()
+    end)
+
+    SetStatus("Scaled " .. count .. " fruits at " .. factor .. "x")
+end)
+
+growAllBtn.MouseButton1Click:Connect(function()
+    local factor = tonumber(scaleBox.Text) or DEFAULT_SCALE
+
+    local Gardens = workspace:FindFirstChild("Gardens")
+    if not Gardens then
+        SetStatus("Gardens not found!")
+        return
+    end
+
+    local totalFruits = 0
+    for _, plot in Gardens:GetChildren() do
+        local plantsFolder = plot:FindFirstChild("Plants")
+        if not plantsFolder then continue end
+        for _, plant in plantsFolder:GetChildren() do
+            totalFruits += ScalePlantFruits(plant, factor)
+        end
+    end
+
+    TweenService:Create(growAllBtn, TweenInfo.new(0.1), {BackgroundColor3 = Color3.fromRGB(200, 200, 200)}):Play()
+    task.delay(0.15, function()
+        TweenService:Create(growAllBtn, TweenInfo.new(0.25), {BackgroundColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+    end)
+
+    SetStatus("Scaled " .. totalFruits .. " fruits at " .. factor .. "x")
+end)
+
+SetStatus("Ready")
